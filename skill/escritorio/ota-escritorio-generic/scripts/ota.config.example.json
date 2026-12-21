@@ -1,4 +1,5 @@
 {
+  "repo": "usuario/mi-app",
   "paquete": "package.json",
   "base_url": "https://github.com/usuario/mi-app/releases/download/escritorio-v{{version}}",
   "salida": "release/ota-escritorio.json",

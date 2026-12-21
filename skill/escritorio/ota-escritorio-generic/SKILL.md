@@ -1,7 +1,7 @@
 ---
 name: ota-escritorio-generic
-version: 1.0.0
-description: Patrón OTA (auto-update) para apps de escritorio con backend propio, instalador silencioso en Windows y verificación SHA-256. Usar al implementar o mantener actualización automática sin reinstalar a mano, al publicar una versión nueva, o cuando el OTA no detecta, descarga o instala.
+version: 1.1.0
+description: Patrón OTA (auto-update) para apps de escritorio con backend propio, instalador silencioso en Windows, publicación local sin funciones pagadas de GitHub y verificación SHA-256. Usar al implementar o mantener actualización automática sin reinstalar a mano, al publicar una versión nueva, o cuando el OTA no detecta, descarga o instala.
 ---
 
 # SKILL: OTA de escritorio — Plantilla genérica
@@ -19,6 +19,11 @@ actualización de contenido web ni `electron-updater` conectado a un proveedor
 externo. Todo lo específico del proyecto (repositorio, productos, nombres de
 archivos, rutas, URLs) vive en el `ADAPTER.md` + configuración del proyecto,
 nunca en esta plantilla.
+
+La publicación usa **solo funciones gratuitas de GitHub**: un repositorio
+público, sus Releases y el CLI `gh` ejecutado desde el equipo que empaqueta. No
+depende de GitHub Actions, minutos de CI, runners de pago, Packages ni Pages
+privadas.
 
 ## Cuándo usarla
 
@@ -56,7 +61,9 @@ Para Android usar `skill/movil/ota-android-generic`; no mezclar ambos patrones.
 
 ```yaml
 # ─── Publicación ─────────────────────────────────────────
-repo:                    # owner/repo de GitHub
+repo:                    # owner/repo de GitHub (debe ser público)
+repo_publico:            # true: Releases descargables sin token y gratis
+publicacion:             # local con gh CLI desde el equipo; sin GitHub Actions
 release_version:         # escritorio-v<version>
 release_canal:           # canal estable, p.ej. canal-ota
 manifest_asset:          # ota-escritorio.json
@@ -163,6 +170,12 @@ actualizar el canal estable; el escritorio nunca debe ver una versión a medias.
 
 ## 2. Manifiesto y publicación
 
+- El repositorio que hospeda los Releases debe ser **público**: la app y el
+  backend descargan sin credenciales y las Releases de repos públicos no tienen
+  costo. El script de publicación se niega a usar un repositorio privado; si el
+  proyecto debe seguir privado, publica los artefactos en un hosting HTTPS
+  propio y ajusta `{{manifest_url}}`, `hosts_permitidos` y la URL base del
+  cliente. No pongas tokens de GitHub dentro de la app.
 - Cada versión se publica en una release inmutable `{{release_version}}` con
   los ejecutables y una copia del manifiesto. Si la release ya existe, no la
   reemplaces: sube la versión.
@@ -172,19 +185,33 @@ actualizar el canal estable; el escritorio nunca debe ver una versión a medias.
 - Genera el manifiesto con `scripts/generar_ota_manifest.cjs` a partir de los
   artefactos reales ya empaquetados (ver más abajo). Nunca escribas tamaños o
   hashes a mano.
+- **Publica desde tu equipo, sin GitHub Actions.** El script
+  `scripts/publicar_ota_escritorio.ps1` usa el CLI gratuito `gh` con la sesión
+  local (`gh auth login`) y no consume minutos ni requiere plan de pago. No
+  agregues workflows de Actions para publicar: en repos privados se facturan y
+  en cuentas con bloqueo de facturación ni siquiera corren.
 - Orden de publicación:
   1. Empaqueta y ejecuta pruebas.
   2. Genera el manifiesto con `OTA_BASE_URL` apuntando a la release nueva.
-  3. Crea la release versionada y sube los ejecutables y el manifiesto.
+  3. Revisa el plan con `-Simular` y después publica la release versionada con
+     los ejecutables y el manifiesto.
   4. Comprueba que todos los activos están descargables y que su tamaño y
      SHA-256 coinciden con el manifiesto.
-  5. Sube el manifiesto al canal estable con `--clobber`.
-  6. Si cambió el backend, despliega y verifica `/salud` y el endpoint OTA.
-- Un workflow debe dispararse al cambiar la versión de `package.json` (no en
-  cada push de código): instala dependencias, empaqueta, genera manifiesto, crea
-  la release versionada y actualiza el canal. Si GitHub Actions está bloqueado
-  (por ejemplo, por facturación), sigue el mismo orden a mano con `gh release`;
-  no publiques solo el manifiesto sin los ejecutables.
+  5. Sube el manifiesto al canal estable al final y verifica su SHA-256.
+  6. Si cambió el backend, despliega (aparte, con tu proveedor de hosting) y
+     verifica `/salud` y el endpoint OTA.
+- El script hace los pasos 3 a 5 en ese orden: valida que el manifiesto coincida
+  con los archivos reales (nombre, URL, tamaño y SHA-256), aborta si la release
+  ya existe, crea la release con todos los archivos, compara los tamaños de los
+  activos publicados, actualiza el canal con `--clobber` y descarga el
+  manifiesto del canal para comparar su SHA-256. Si falla la verificación de la
+  release recién creada, intenta borrarla y no toca el canal.
+
+```powershell
+# Desde la raíz del escritorio, con el manifiesto ya generado
+pwsh -File scripts/publicar_ota_escritorio.ps1 -Config ota.config.json -Simular
+pwsh -File scripts/publicar_ota_escritorio.ps1 -Config ota.config.json
+```
 
 ## 3. Cliente de escritorio (Electron)
 
@@ -266,7 +293,8 @@ actualizar el canal estable; el escritorio nunca debe ver una versión a medias.
 |--------|----------|
 | `scripts/ota-ayudante.ps1` | Asistente estático: espera cierre, revalida SHA-256, instala NSIS en silencio con `/D=<carpeta actual>` o reemplaza el portable, relanza y registra en bitácora. |
 | `scripts/generar_ota_manifest.cjs` | Lee `ota.config.json` (o `OTA_CONFIG`), calcula tamaño y SHA-256 de cada artefacto y escribe el manifiesto JSON. |
-| `scripts/ota.config.example.json` | Ejemplo de configuración para el generador, con productos y rutas por versión. |
+| `scripts/publicar_ota_escritorio.ps1` | Publica con `gh` sobre un repo público: valida manifiesto y artefactos, crea la release inmutable, verifica activos, actualiza el canal al final y confirma su SHA-256. Rechaza repos privados; `-Simular` muestra el plan sin subir nada. |
+| `scripts/ota.config.example.json` | Ejemplo de configuración para el generador y el publicador, con repo, productos y rutas por versión. |
 
 ```powershell
 # Desde la raíz del escritorio, con los ejecutables ya empaquetados
@@ -279,25 +307,31 @@ node scripts/generar_ota_manifest.cjs
 El generador exige HTTPS, versión válida, artefactos existentes y no vacíos,
 y falla si falta un producto o un archivo. Variables opcionales:
 `OTA_PUBLICADO_EN`, `OTA_SALIDA`. El script no publica nada en GitHub: solo
-escribe el manifiesto local para que el workflow o el runbook lo suban.
+escribe el manifiesto local; después lo suben el publicador o el runbook.
 
 ## 7. Publicar una versión nueva (checklist)
 
 1. Sube la versión en `package.json` y `package-lock.json` (por ejemplo,
-   `npm version 1.2.3 --no-git-tag-version`).
+   `npm version 1.2.3 --no-git-tag-version`); haz commit y push.
 2. Ejecuta pruebas unitarias, de backend y E2E; empaqueta con
    `{{comando_empaquetar}}`.
-3. Genera el manifiesto; confirma que aparecen todos los productos y ambos
-   artefactos.
-4. Crea `{{release_version}}` y sube ejecutables + manifiesto; verifica que no
-   falte ninguno.
-5. Actualiza `{{release_canal}}` con el manifiesto nuevo (`--clobber`).
-6. Si cambió el backend, despliega y confirma `/salud` y que el endpoint
-   devuelve `hay_actualizacion: true` para la versión anterior y `false` para
-   la nueva.
+3. Genera el manifiesto con `OTA_BASE_URL` apuntando a la release nueva;
+   confirma que aparecen todos los productos y ambos artefactos.
+4. Revisa el plan sin efectos con
+   `pwsh -File scripts/publicar_ota_escritorio.ps1 -Config ota.config.json -Simular`.
+5. Publica con `pwsh -File scripts/publicar_ota_escritorio.ps1 -Config ota.config.json`.
+   Crea `{{release_version}}`, sube ejecutables + manifiesto, verifica activos,
+   actualiza `{{release_canal}}` al final y comprueba el SHA-256 del manifiesto
+   descargado. No requiere Actions ni un plan de pago de GitHub.
+6. Si cambió el backend, despliega con tu proveedor de hosting y confirma
+   `/salud` y que el endpoint devuelve `hay_actualizacion: true` para la versión
+   anterior y `false` para la nueva.
 7. Prueba real: instala la versión anterior en una carpeta temporal, ábrela
    contra producción, pulsa **Instalar y reiniciar** y confirma que vuelve a
    abrir con `app.getVersion()` igual a la nueva.
+
+Si la release de esa versión ya existe, el script aborta: no la reemplaces ni
+reutilices el tag; sube la versión y publica de nuevo.
 
 ## Errores comunes y cómo evitarlos
 
@@ -314,6 +348,9 @@ escribe el manifiesto local para que el workflow o el runbook lo suban.
 | Se abre más de una instancia | Falta bloqueo de instancia única | `app.requestSingleInstanceLock()` y enfocar la ventana existente |
 | La app empaquetada usa el servidor de pruebas | Se confió en variable de entorno o bandera E2E | En paquete usar URL fija y prohibir banderas de prueba |
 | Windows muestra editor desconocido | Binarios sin firma de código | Firmar instalador y ejecutable; documentar el aviso mientras no haya firma |
+| El script de publicación rechaza el repo | El repositorio es privado | Los Releases sin token y gratis requieren repo público; hazlo público o publica los artefactos en tu propio hosting HTTPS |
+| El script rechaza la versión | La release de esa versión ya existe | Las releases son inmutables: sube la versión en `package.json`, empaqueta, regenera el manifiesto y publica |
+| El script rechaza el manifiesto | Tamaño, SHA-256, nombre o URL no coinciden con los artefactos | Vuelve a empaquetar o regenera el manifiesto; no edites binarios ni el JSON a mano después de generarlo |
 
 ## Pruebas mínimas
 
@@ -338,8 +375,10 @@ escribe el manifiesto local para que el workflow o el runbook lo suban.
 - No se instala sin confirmación del usuario para no cerrar trabajo a medias.
 - Sin firma de código, Windows puede advertir al usuario; la firma es un paso
   aparte del canal OTA.
-- Si GitHub Actions está bloqueado por facturación, el flujo automático no
-  corre y hay que publicar a mano; el OTA de la app sigue funcionando.
+- La publicación es local con `gh`: no hay Actions que empaqueten ni publiquen
+  solos. Requiere `gh` instalado y autenticado en el equipo que publica, y un
+  repositorio público; si el proyecto es privado, hay que usar un hosting HTTPS
+  propio para los artefactos. Nada de esto usa funciones pagadas de GitHub.
 
 ## Adaptadores conocidos
 
@@ -358,3 +397,4 @@ escribe el manifiesto local para que el workflow o el runbook lo suban.
 | Skill móvil (no usar en escritorio) | `skill/movil/ota-android-generic/SKILL.md` |
 | NSIS command line | https://nsis.sourceforge.io/Docs/Chapter3.html#installerusage |
 | GitHub Releases | https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases |
+| GitHub CLI (`gh`) | https://cli.github.com/ |
