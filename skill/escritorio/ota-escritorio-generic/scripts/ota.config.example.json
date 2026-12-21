@@ -1,0 +1,11 @@
+{
+  "paquete": "package.json",
+  "base_url": "https://github.com/usuario/mi-app/releases/download/escritorio-v{{version}}",
+  "salida": "release/ota-escritorio.json",
+  "productos": {
+    "miapp": {
+      "instalador": "release/miapp/MiApp-Setup-{{version}}.exe",
+      "portable": "release/miapp/MiApp-Portable-{{version}}.exe"
+    }
+  }
+}
